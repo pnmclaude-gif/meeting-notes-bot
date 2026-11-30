@@ -1,0 +1,27 @@
+name: notetaker
+on:
+  repository_dispatch:
+    types: [meeting]
+  workflow_dispatch:
+    inputs:
+      id:
+        description: 'Meeting id from the Meetings tab (for a manual test)'
+        required: true
+concurrency:
+  group: meet-${{ github.event.client_payload.id || inputs.id }}
+  cancel-in-progress: false
+jobs:
+  join:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund --silent puppeteer-core@23
+      - run: xvfb-run -a --server-args="-screen 0 1280x800x24" node bot/bot.js
+        env:
+          MEETING_ID: ${{ github.event.client_payload.id || inputs.id }}
+          MOM_WEBAPP_URL: ${{ secrets.MOM_WEBAPP_URL }}
+          MOM_BOT_SECRET: ${{ secrets.MOM_BOT_SECRET }}
