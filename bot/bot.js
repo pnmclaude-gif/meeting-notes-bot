@@ -63,13 +63,15 @@ async function api(action, data, tries = 4) {
   }
 
   /* join */
-  const says = async () => (await page.evaluate(() => (document.body ? document.body.innerText : '')).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+  // public log: only report which known Meet messages are on screen, never names or titles
+  const KNOWN = ['continue as guest', 'ask to join', 'join now', 'asking to be let in', 'please wait until a meeting host', 'you can\'t join this video call', 'denied your request', 'removed', 'sign in', 'camera not found', 'mic not found', 'speaker not found', 'meeting has ended', 'return to home screen', 'check your meeting code', 'invalid video call name', 'not allowed to join'];
+  const says = async () => { const t = (await page.evaluate(() => (document.body ? document.body.innerText : '')).catch(() => '')).toLowerCase().replace(/[’`]/g, '\''); return KNOWN.filter(k => t.includes(k)).join(' / ') || 'unknown page'; };
   let ready = false;
   for (let attempt = 0; attempt < 2 && !ready; attempt++) {
     if (attempt) { log('reloading the page'); }
     await page.goto(job.url, { waitUntil: 'networkidle2', timeout: 90000 }).catch(() => {});
     for (let i = 0; i < 30 && !ready; i++) {                                                       // up to 60 s for the lobby to appear
-      for (const t of ['continue without microphone', 'got it', 'dismiss']) await page.evaluate(s => window.__mom && window.__mom.click(s), t).catch(() => {});
+      for (const t of ['continue as guest', 'continue without microphone', 'continue without', 'got it', 'dismiss']) await page.evaluate(s => window.__mom && window.__mom.click(s), t).catch(() => {});
       ready = await page.evaluate(() => !!document.querySelector('input[type="text"]') || /ask to join|join now/i.test(document.body.innerText)).catch(() => false);
       if (!ready) await sleep(2000);
     }
