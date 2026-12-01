@@ -30,6 +30,7 @@ async function api(action, data, tries = 4) {
   const browser = await puppeteer.launch({ executablePath: CHROME, headless: false, defaultViewport: { width: 1280, height: 760 },
     args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--disable-blink-features=AutomationControlled', '--window-size=1280,800', '--lang=en-US', '--disable-features=Translate', ...(process.env.EXTRA_ARGS || '').split('|').filter(Boolean)],
     ignoreDefaultArgs: ['--enable-automation', '--mute-audio'] });
+  log('browser', await browser.version());
   const ctx = browser.defaultBrowserContext();
   await ctx.overridePermissions('https://meet.google.com', []);            // never a microphone or camera: the notetaker cannot be heard or seen
   const page = (await browser.pages())[0] || await browser.newPage();
@@ -62,17 +63,26 @@ async function api(action, data, tries = 4) {
   }
 
   /* join */
-  await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await sleep(6000);
-  for (const t of ['continue without microphone', 'got it', 'dismiss']) await page.evaluate(s => window.__mom && window.__mom.click(s), t).catch(() => {});
-  try { const inp = await page.waitForSelector('input[type="text"]', { timeout: 20000 }); await inp.click({ clickCount: 3 }); await inp.type(job.name, { delay: 40 }); } catch (e) { log('no name box (already known?)'); }
+  const says = async () => (await page.evaluate(() => (document.body ? document.body.innerText : '')).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+  let ready = false;
+  for (let attempt = 0; attempt < 2 && !ready; attempt++) {
+    if (attempt) { log('reloading the page'); }
+    await page.goto(job.url, { waitUntil: 'networkidle2', timeout: 90000 }).catch(() => {});
+    for (let i = 0; i < 30 && !ready; i++) {                                                       // up to 60 s for the lobby to appear
+      for (const t of ['continue without microphone', 'got it', 'dismiss']) await page.evaluate(s => window.__mom && window.__mom.click(s), t).catch(() => {});
+      ready = await page.evaluate(() => !!document.querySelector('input[type="text"]') || /ask to join|join now/i.test(document.body.innerText)).catch(() => false);
+      if (!ready) await sleep(2000);
+    }
+    if (!ready) log('lobby not shown. Page says:', await says());
+  }
+  try { const inp = await page.waitForSelector('input[type="text"]', { timeout: 5000 }); await inp.click({ clickCount: 3 }); await inp.type(job.name, { delay: 40 }); } catch (e) { log('no name box'); }
   await sleep(1500);
   const asked = await page.evaluate(() => window.__mom.click('^\\s*ask to join\\s*$') || window.__mom.click('^\\s*join now\\s*$') || window.__mom.click('ask to join|join now'));
   log(asked ? 'asked to join' : 'join button not found');
 
   const lobbyUntil = Date.now() + job.lobby_min * 60000; let st = '';
   while (Date.now() < lobbyUntil) { st = await page.evaluate(() => window.__mom.state()).catch(() => 'other'); if (st === 'call' || st === 'alone' || st === 'out') break; await sleep(3000); }
-  if (st !== 'call' && st !== 'alone') { log('not admitted:', st); await api('done', { id: job.id }); await browser.close(); process.exit(0); }
+  if (st !== 'call' && st !== 'alone') { log('not admitted:', st, '| page says:', await says()); await api('done', { id: job.id }); await browser.close(); process.exit(0); }
   log('admitted');
 
   const j = await api('join', { code: job.code, title: job.title, names: await page.evaluate(n => window.__mom.names(n), job.name) });
