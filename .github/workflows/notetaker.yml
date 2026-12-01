@@ -20,6 +20,13 @@ jobs:
         with:
           node-version: 20
       - run: npm install --no-audit --no-fund --silent puppeteer-core@23
+      - name: Virtual speaker (the cloud machine has no sound card)
+        run: |
+          sudo apt-get install -y -qq pulseaudio > /dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq pulseaudio > /dev/null)
+          pulseaudio -D --exit-idle-time=-1 --system=false || true
+          sleep 1
+          pactl load-module module-null-sink sink_name=room > /dev/null || true
+          pactl set-default-sink room || true
       - run: xvfb-run -a --server-args="-screen 0 1280x800x24" node bot/bot.js
         env:
           MEETING_ID: ${{ github.event.client_payload.id || inputs.id }}
