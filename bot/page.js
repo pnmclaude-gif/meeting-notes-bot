@@ -33,7 +33,7 @@
     var mm = function (s) { s = Math.max(0, Math.round(s)); return ('0' + Math.floor(s / 60)).slice(-2) + ':' + ('0' + s % 60).slice(-2); };
     return caps.filter(function (c) { return c.t >= start && c.t < end; }).map(function (c) { return mm((c.t - start) / 1000) + ' ' + c.who + ': ' + c.text.slice(0, 400); }).join('\n').slice(0, 30000);
   }
-  function btn(re) { return Array.prototype.find.call(document.querySelectorAll('button,[role="button"]'), function (b) { if (!b.offsetParent && b.getClientRects().length === 0) return false; var t = (b.getAttribute('aria-label') || '') + ' ' + (b.innerText || ''); return re.test(t) && !b.disabled; }); }
+  function btn(re) { return Array.prototype.find.call(document.querySelectorAll('button,[role="button"],a,[role="link"]'), function (b) { if (!b.offsetParent && b.getClientRects().length === 0) return false; var t = (b.getAttribute('aria-label') || '') + ' ' + (b.innerText || ''); return re.test(t) && !b.disabled; }); }
   function state() {
     var txt = document.body ? document.body.innerText : '';
     if (/you can.t join this (video )?call|denied your request|your request to join was denied|you have been removed|you.ve been removed|the call has ended|this meeting has ended|you left the meeting|return to home screen/i.test(txt)) return 'out';
