@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install --no-audit --no-fund --silent puppeteer-core@23
+      - run: npm install --no-audit --no-fund --silent puppeteer-core@23 puppeteer-extra@3 puppeteer-extra-plugin-stealth@2
       - name: Virtual speaker (the cloud machine has no sound card)
         run: |
           sudo apt-get install -y -qq pulseaudio > /dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq pulseaudio > /dev/null)
@@ -32,3 +32,5 @@ jobs:
           MEETING_ID: ${{ github.event.client_payload.id || inputs.id }}
           MOM_WEBAPP_URL: ${{ secrets.MOM_WEBAPP_URL }}
           MOM_BOT_SECRET: ${{ secrets.MOM_BOT_SECRET }}
+          MOM_GOOGLE_EMAIL: ${{ secrets.MOM_GOOGLE_EMAIL }}
+          MOM_GOOGLE_PASSWORD: ${{ secrets.MOM_GOOGLE_PASSWORD }}
