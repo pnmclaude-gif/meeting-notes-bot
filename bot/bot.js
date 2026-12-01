@@ -4,7 +4,9 @@
  * in parts to the Meeting Notes web app, which writes and mails the minutes. Logs show no meeting content.
  */
 const fs = require('fs'), path = require('path');
-const puppeteer = require('puppeteer-core');
+let puppeteer = require('puppeteer-core');
+try { const extra = require('puppeteer-extra').addExtra(puppeteer); extra.use(require('puppeteer-extra-plugin-stealth')()); puppeteer = extra; } catch (e) { console.log('stealth not installed, plain mode'); }
+const G_EMAIL = process.env.MOM_GOOGLE_EMAIL || '', G_PASS = process.env.MOM_GOOGLE_PASSWORD || '';
 const URL_ = process.env.MOM_WEBAPP_URL, KEY = process.env.MOM_BOT_SECRET, ID = process.env.MEETING_ID;
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -62,6 +64,17 @@ async function api(action, data, tries = 4) {
     } finally { uploading = false; }
   }
 
+  /* optional: sign in as the notetaker's own Google account (Google lets a signed-in guest knock more reliably) */
+  if (G_EMAIL && G_PASS) {
+    try {
+      await page.goto('https://accounts.google.com/ServiceLogin?hl=en&continue=https://meet.google.com/', { waitUntil: 'networkidle2', timeout: 60000 });
+      await page.waitForSelector('input[type="email"]', { visible: true, timeout: 20000 }); await page.type('input[type="email"]', G_EMAIL, { delay: 60 }); await page.keyboard.press('Enter');
+      await page.waitForSelector('input[type="password"]', { visible: true, timeout: 25000 }); await sleep(1200); await page.type('input[type="password"]', G_PASS, { delay: 60 }); await page.keyboard.press('Enter');
+      await sleep(8000);
+      const u = page.url(); log(/meet\.google\.com|myaccount/.test(u) ? 'signed in as the notetaker account' : 'Google sign-in not finished (' + (/challenge/.test(u) ? 'asks for verification' : /speedbump|rejected|disabled/.test(u) ? 'blocked' : 'unknown step') + '), joining as guest');
+    } catch (e) { log('Google sign-in failed, joining as guest'); }
+  }
+
   /* join */
   // public log: only report which known Meet messages are on screen, never names or titles
   const KNOWN = ['continue as guest', 'ask to join', 'join now', 'asking to be let in', 'please wait until a meeting host', 'you can\'t join this video call', 'denied your request', 'removed', 'sign in', 'camera not found', 'mic not found', 'speaker not found', 'meeting has ended', 'return to home screen', 'check your meeting code', 'invalid video call name', 'not allowed to join'];
@@ -82,8 +95,22 @@ async function api(action, data, tries = 4) {
   const asked = await page.evaluate(() => window.__mom.click('^\\s*ask to join\\s*$') || window.__mom.click('^\\s*join now\\s*$') || window.__mom.click('ask to join|join now'));
   log(asked ? 'asked to join' : 'join button not found');
 
-  const lobbyUntil = Date.now() + job.lobby_min * 60000; let st = '';
-  while (Date.now() < lobbyUntil) { st = await page.evaluate(() => window.__mom.state()).catch(() => 'other'); if (st === 'call' || st === 'alone' || st === 'out') break; await sleep(3000); }
+  const lobbyUntil = Date.now() + job.lobby_min * 60000; let st = '', tries = 1;
+  while (Date.now() < lobbyUntil) {
+    st = await page.evaluate(() => window.__mom.state()).catch(() => 'other');
+    if (st === 'call' || st === 'alone') break;
+    if (st === 'out') {
+      if (tries >= 4) break;
+      tries++; log('refused (' + (await says()) + '), trying again', tries);
+      await sleep(15000 * tries);
+      await page.goto(job.url, { waitUntil: 'networkidle2', timeout: 90000 }).catch(() => {}); await sleep(5000);
+      for (const t of ['continue as guest', 'continue without microphone', 'continue without', 'got it', 'dismiss']) await page.evaluate(s => window.__mom && window.__mom.click(s), t).catch(() => {});
+      const box = await page.$('input[type="text"]'); if (box) { await box.click({ clickCount: 3 }); await box.type(job.name, { delay: 40 }); }
+      await page.evaluate(() => window.__mom.click('^\\s*ask to join\\s*$') || window.__mom.click('ask to join|join now')).catch(() => {});
+      continue;
+    }
+    await sleep(3000);
+  }
   if (st !== 'call' && st !== 'alone') { log('not admitted:', st, '| page says:', await says()); await api('done', { id: job.id }); await browser.close(); process.exit(0); }
   log('admitted');
 
