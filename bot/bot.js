@@ -33,9 +33,26 @@ async function api(action, data, tries = 4) {
     args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--disable-blink-features=AutomationControlled', '--window-size=1280,800', '--lang=en-US', '--disable-features=Translate', ...(process.env.EXTRA_ARGS || '').split('|').filter(Boolean)],
     ignoreDefaultArgs: ['--enable-automation', '--mute-audio'] });
   log('browser', await browser.version());
-  const ctx = browser.defaultBrowserContext();
+  /* optional: sign in as the notetaker's own Google account (Google lets a signed-in guest knock more reliably) */
+  let signedIn = false;
+  if (G_EMAIL && G_PASS) {
+    const lp = await browser.newPage();
+    try {
+      await lp.goto('https://accounts.google.com/ServiceLogin?hl=en&continue=https://meet.google.com/', { waitUntil: 'networkidle2', timeout: 60000 });
+      await lp.waitForSelector('input[type="email"]', { visible: true, timeout: 20000 }); await lp.type('input[type="email"]', G_EMAIL, { delay: 60 }); await lp.keyboard.press('Enter');
+      await lp.waitForSelector('input[type="password"]', { visible: true, timeout: 25000 }); await sleep(1200); await lp.type('input[type="password"]', G_PASS, { delay: 60 }); await lp.keyboard.press('Enter');
+      await sleep(8000);
+      const u = lp.url(); signedIn = /meet\.google\.com|myaccount/.test(u);
+      log(signedIn ? 'signed in as the notetaker account' : 'Google sign-in not finished (' + (/challenge/.test(u) ? 'asks for verification' : /speedbump|rejected|disabled/.test(u) ? 'blocked' : 'unknown step') + '), joining as guest');
+    } catch (e) { log('Google sign-in failed (' + (await lp.evaluate(() => /not be secure|couldn.t sign you in/i.test(document.body.innerText) ? 'Google blocked this browser' : /verify|2-step|phone/i.test(document.body.innerText) ? 'asks for verification' : 'unknown step').catch(() => 'unknown step')) + '), joining as guest'); }
+    await lp.close().catch(() => {});
+  }
+
+
+  // a failed sign-in leaves Google half signed in, which hides the guest option: the guest then joins from a clean window
+  const ctx = signedIn || !(G_EMAIL && G_PASS) ? browser.defaultBrowserContext() : await browser.createBrowserContext();
   await ctx.overridePermissions('https://meet.google.com', []);            // never a microphone or camera: the notetaker cannot be heard or seen
-  const page = (await browser.pages())[0] || await browser.newPage();
+  const page = await ctx.newPage();
   await page.setUserAgent((await browser.userAgent()).replace('HeadlessChrome', 'Chrome'));
 
   /* audio parts coming out of the page */
@@ -62,17 +79,6 @@ async function api(action, data, tries = 4) {
         queue.shift(); delete parts[p.no];
       }
     } finally { uploading = false; }
-  }
-
-  /* optional: sign in as the notetaker's own Google account (Google lets a signed-in guest knock more reliably) */
-  if (G_EMAIL && G_PASS) {
-    try {
-      await page.goto('https://accounts.google.com/ServiceLogin?hl=en&continue=https://meet.google.com/', { waitUntil: 'networkidle2', timeout: 60000 });
-      await page.waitForSelector('input[type="email"]', { visible: true, timeout: 20000 }); await page.type('input[type="email"]', G_EMAIL, { delay: 60 }); await page.keyboard.press('Enter');
-      await page.waitForSelector('input[type="password"]', { visible: true, timeout: 25000 }); await sleep(1200); await page.type('input[type="password"]', G_PASS, { delay: 60 }); await page.keyboard.press('Enter');
-      await sleep(8000);
-      const u = page.url(); log(/meet\.google\.com|myaccount/.test(u) ? 'signed in as the notetaker account' : 'Google sign-in not finished (' + (/challenge/.test(u) ? 'asks for verification' : /speedbump|rejected|disabled/.test(u) ? 'blocked' : 'unknown step') + '), joining as guest');
-    } catch (e) { log('Google sign-in failed, joining as guest'); }
   }
 
   /* join */
