@@ -6,7 +6,7 @@
 const fs = require('fs'), path = require('path');
 let puppeteer = require('puppeteer-core');
 try { const extra = require('puppeteer-extra').addExtra(puppeteer); extra.use(require('puppeteer-extra-plugin-stealth')()); puppeteer = extra; } catch (e) { console.log('stealth not installed, plain mode'); }
-const G_EMAIL = process.env.MOM_GOOGLE_EMAIL || '', G_PASS = process.env.MOM_GOOGLE_PASSWORD || '';
+const G_EMAIL = process.env.MOM_GOOGLE_EMAIL || '', G_PASS = process.env.MOM_GOOGLE_PASSWORD || '', G_COOKIES = process.env.MOM_GOOGLE_COOKIES || '';
 const URL_ = process.env.MOM_WEBAPP_URL, KEY = process.env.MOM_BOT_SECRET, ID = process.env.MEETING_ID;
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -35,7 +35,24 @@ async function api(action, data, tries = 4) {
   log('browser', await browser.version());
   /* optional: sign in as the notetaker's own Google account (Google lets a signed-in guest knock more reliably) */
   let signedIn = false;
-  if (G_EMAIL && G_PASS) {
+  /* best: the notetaker Gmail's sign-in cookies (exported once from a normal browser), so Google sees a signed-in person */
+  if (G_COOKIES) {
+    try {
+      let list = JSON.parse(G_COOKIES); if (!Array.isArray(list)) list = list.cookies || [];
+      const ck = list.filter(c => c && c.name && /google\.com$/.test(String(c.domain || '').replace(/^\./, ''))).map(c => {
+        const o = { name: c.name, value: String(c.value), domain: c.domain, path: c.path || '/', secure: c.secure !== false, httpOnly: !!c.httpOnly };
+        const exp = c.expirationDate || c.expires; if (exp && exp > 0) o.expires = Math.round(exp);
+        const ss = String(c.sameSite || '').toLowerCase(); if (/^(strict|lax|none)$/.test(ss)) o.sameSite = ss[0].toUpperCase() + ss.slice(1); else if (/no_restriction|unspecified/.test(ss)) o.sameSite = 'None';
+        return o;
+      });
+      const cp = await browser.newPage(); await cp.setCookie(...ck);
+      await cp.goto('https://myaccount.google.com/?hl=en', { waitUntil: 'networkidle2', timeout: 60000 }).catch(() => {});
+      signedIn = /myaccount\.google\.com/.test(cp.url()) && !/signin|ServiceLogin/i.test(cp.url());
+      log(signedIn ? 'signed in with saved cookies (' + ck.length + ')' : 'saved cookies did not sign in (expired? export them again)');
+      await cp.close().catch(() => {});
+    } catch (e) { log('MOM_GOOGLE_COOKIES could not be read: ' + e.message.slice(0, 80)); }
+  }
+  if (!signedIn && G_EMAIL && G_PASS) {
     const lp = await browser.newPage();
     try {
       await lp.goto('https://accounts.google.com/ServiceLogin?hl=en&continue=https://meet.google.com/', { waitUntil: 'networkidle2', timeout: 60000 });
@@ -50,7 +67,7 @@ async function api(action, data, tries = 4) {
 
 
   // a failed sign-in leaves Google half signed in, which hides the guest option: the guest then joins from a clean window
-  const ctx = signedIn || !(G_EMAIL && G_PASS) ? browser.defaultBrowserContext() : await browser.createBrowserContext();
+  const ctx = signedIn || !(G_EMAIL && G_PASS) && !G_COOKIES ? browser.defaultBrowserContext() : await browser.createBrowserContext();
   await ctx.overridePermissions('https://meet.google.com', []);            // never a microphone or camera: the notetaker cannot be heard or seen
   const page = await ctx.newPage();
   await page.setUserAgent((await browser.userAgent()).replace('HeadlessChrome', 'Chrome'));
@@ -95,6 +112,10 @@ async function api(action, data, tries = 4) {
       if (!ready) await sleep(2000);
     }
     if (!ready) log('lobby not shown. Page says:', await says());
+  }
+  if (!ready && /sign in/.test(await says()) && !/continue as guest/.test(await says())) {
+    log('STOP: Google shows only "Sign in" to this cloud guest (no guest option). Add the MOM_GOOGLE_COOKIES secret (see the guide) so the notetaker joins signed in.');
+    await api('done', { id: job.id }); await browser.close(); process.exit(0);
   }
   try { const inp = await page.waitForSelector('input[type="text"]', { timeout: 5000 }); await inp.click({ clickCount: 3 }); await inp.type(job.name, { delay: 40 }); } catch (e) { log('no name box'); }
   await sleep(1500);
