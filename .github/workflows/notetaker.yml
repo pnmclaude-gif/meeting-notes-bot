@@ -34,3 +34,4 @@ jobs:
           MOM_BOT_SECRET: ${{ secrets.MOM_BOT_SECRET }}
           MOM_GOOGLE_EMAIL: ${{ secrets.MOM_GOOGLE_EMAIL }}
           MOM_GOOGLE_PASSWORD: ${{ secrets.MOM_GOOGLE_PASSWORD }}
+          MOM_GOOGLE_COOKIES: ${{ secrets.MOM_GOOGLE_COOKIES }}
